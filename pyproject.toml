@@ -9,10 +9,14 @@ description = "Download a video, extract frames + transcript, and analyze it wit
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-dependencies = ["anthropic>=2.20"]
+dependencies = [
+    "anthropic>=2.20",
+    "mcp>=2.3,<3",
+]
 
 [project.scripts]
 vidwatch = "vidwatch.cli:main"
+vidwatch-mcp = "vidwatch.mcp_server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vidwatch"]

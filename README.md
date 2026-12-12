@@ -248,6 +248,37 @@ repo the skill lives in (both run with `uv run`), then a `vidwatch` on PATH. In 
 is the viewer, so frames and transcript stay inside your Claude session. No second `claude -p`
 is started, and nothing goes to Gemini or other services unless you ask for it.
 
+## Claude Desktop (MCP server)
+
+`vidwatch-mcp` runs vidwatch as a local MCP server, so Claude Desktop's chat can watch videos
+too. As in the skill, Claude is the viewer: the server only extracts the evidence. It offers three
+tools:
+
+- `analyze_video`: downloads or opens the video and returns the report, with numbered frames
+  and a work dir. Takes the same scope options as the CLI: `chapter`, `start`/`end`, `detail`,
+  `timestamps`, `resolution` and `max_frames`.
+- `get_frames`: returns frames as images, up to 20 per call (fewer when they are large).
+- `export_answer`: saves Claude's answer as the same `.md`/`.txt` document the CLI writes.
+
+Add it to `%APPDATA%\Claude\claude_desktop_config.json` (Settings > Developer > Edit Config),
+then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "vidwatch": {
+      "command": "C:\\Users\\<you>\\.local\\bin\\uv.exe",
+      "args": ["run", "--quiet", "--project", "C:\\path\\to\\vidwatch", "vidwatch-mcp"]
+    }
+  }
+}
+```
+
+Use the full path to `uv` (`(Get-Command uv).Source`). Claude Desktop starts the server with
+your saved PATH, so ffmpeg and yt-dlp must be on it, as `winget` installs them. Keys and
+settings come from `~/.config/watch/.env`: the server's working folder isn't the project, so
+the project's `./.env` isn't read. Work dirs stay in the temp folder after each run.
+
 ## Configuration
 
 Any of the `.env` files above can hold these settings:
@@ -288,6 +319,7 @@ src/vidwatch/evidence.py    frames + transcript pipeline (from upstream watch.py
 src/vidwatch/chapters.py    chapter / heatmap-aware frame selection
 src/vidwatch/export.py      Markdown / plain-text documents (-o)
 src/vidwatch/report.py      markdown evidence report
+src/vidwatch/mcp_server.py  MCP server for Claude Desktop (`vidwatch-mcp`)
 skills/vidwatch/            Claude Code skill (SKILL.md + launcher script)
 src/vidwatch/analyzers/     claude_api.py, claude_cli.py, shared prompts
 src/vidwatch/vendor/        upstream scripts, unmodified (see UPSTREAM.md)

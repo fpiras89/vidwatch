@@ -18,11 +18,12 @@ uv run vidwatch analyze <src> --engine local       # evidence only, no AI, work 
 uv run vidwatch analyze <src> --keep -q "..."      # keep work dir, then:
 uv run vidwatch ask <work_dir> -q "..."            # follow-up on saved evidence.json
 uv run vidwatch export <work_dir> --answer a.md -o out.md   # wrap an externally written answer (used by the skill)
+uv run vidwatch-mcp                                # stdio MCP server (Claude Desktop); don't run it by hand, it waits on stdin
 ```
 
 There is no test suite, linter config, or CI. Verify changes by running the CLI, typically with `--engine local` and a short `--start/--end` range to avoid AI cost.
 
-External runtime deps: `ffmpeg`, `ffprobe`, `yt-dlp` on PATH. The only Python dependency is `anthropic`.
+External runtime deps: `ffmpeg`, `ffprobe`, `yt-dlp` on PATH. Python dependencies: `anthropic`, and `mcp` (2.x) for the MCP server.
 
 ## Architecture
 
@@ -55,3 +56,5 @@ External runtime deps: `ffmpeg`, `ffprobe`, `yt-dlp` on PATH. The only Python de
 The `.env` template exists twice: `.env.example` and `ENV_TEMPLATE` in `cli.py` (used by `vidwatch env --init`); keep them in sync.
 
 **Skill (`skills/vidwatch/`)**: a Claude Code skill, linked into `~/.claude/skills/vidwatch` (a junction), so edits here take effect directly. In the skill, Claude is the viewer: it runs `scripts/vidwatch.py analyze ... --engine local --keep -o <report> --quiet`, Reads the frames itself, and uses `vidwatch export` to save answers. Keep CLI flags that SKILL.md mentions (`--engine local`, `--keep`, `-o`, `--quiet`, `--chapter`, `--timestamps`, `--detail transcript`, `export`) working, or update SKILL.md with them. Local sources reuse a sibling `<stem>.info.json` and `<stem>.*.vtt` (an earlier vidwatch download), so reruns on "Local media" keep chapters, captions and the original URL.
+
+**MCP server (`mcp_server.py`, entry point `vidwatch-mcp`)**: the skill's workflow for Claude Desktop, on the `mcp` 2.x SDK (`mcp.server.mcpserver.MCPServer`; v1's `FastMCP` no longer exists). Tools: `analyze_video` (builds args with `cli.build_parser()`, forces `--engine local`, runs `evidence.collect`, returns the report with frames numbered `#1..`), `get_frames` (images, capped at 20 / ~700 KB per call), `export_answer`. CLI code signals errors with `SystemExit`; `_errors_as_tool_errors` turns them into `ToolError` so the server doesn't exit. The SDK points fd 0/1 away from the protocol while serving, so `print` and ffmpeg/yt-dlp output are safe. Server `INSTRUCTIONS` mirror SKILL.md (scope choice, view frames, cite timestamps, untrusted-content rule): keep them in sync. Test with an MCP client over stdio (`mcp.client.stdio.stdio_client`), not by running the server in a terminal.
