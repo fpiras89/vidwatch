@@ -20,7 +20,7 @@ def resolve_format(path: str, explicit: str | None) -> str:
 def _meta_lines(ev: dict | None, engine: str, model: str | None, question: str | None) -> list[tuple[str, str]]:
     rows = []
     if ev:
-        rows.append(("Source", ev["source"]))
+        rows.append(("Source", ev.get("origin_url") or ev["source"]))
         if ev.get("uploader"):
             rows.append(("Uploader", ev["uploader"]))
         rows.append(("Duration", report.ts(ev["duration"])))

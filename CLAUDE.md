@@ -17,6 +17,7 @@ uv run vidwatch analyze <url|file> -q "..." [--engine auto|claude-api|claude-cli
 uv run vidwatch analyze <src> --engine local       # evidence only, no AI, work dir kept (good for testing the pipeline)
 uv run vidwatch analyze <src> --keep -q "..."      # keep work dir, then:
 uv run vidwatch ask <work_dir> -q "..."            # follow-up on saved evidence.json
+uv run vidwatch export <work_dir> --answer a.md -o out.md   # wrap an externally written answer (used by the skill)
 ```
 
 There is no test suite, linter config, or CI. Verify changes by running the CLI, typically with `--engine local` and a short `--start/--end` range to avoid AI cost.
@@ -29,7 +30,7 @@ External runtime deps: `ffmpeg`, `ffprobe`, `yt-dlp` on PATH. The only Python de
 
 **Flow (`cli.py`)**:
 1. `envfile.load()` merges `.env` sources into `os.environ` (precedence: shell env > `--env-file` > `./.env` > `~/.config/watch/.env`).
-2. `resolve_engine()` — `auto` picks claude-api (anthropic creds or `~/.config/anthropic`) → claude-cli (`claude` on PATH) → gemini (key) → local. `VIDWATCH_ENGINE` overrides the default.
+2. `resolve_engine()` — `auto` picks claude-cli (`claude` on PATH), else falls back to local. claude-api and gemini only run when chosen explicitly. `VIDWATCH_ENGINE` overrides the default.
 3. **gemini** bypasses the evidence pipeline entirely: it calls upstream `watch.run_gemini` and captures its stdout.
 4. Other engines: `evidence.collect(args, config)` builds an evidence dict (frames, transcript, metadata, chapters, heatmap peaks) in a `watch-*` temp work dir and saves it as `evidence.json`. `evidence.py` is upstream `watch.py` main() restructured to return data instead of printing.
 5. `local` prints `report.render(ev)`; claude engines call `analyzers/<engine>.analyze(ev, question, model=, effort=)` → returns Markdown text.
@@ -52,3 +53,5 @@ External runtime deps: `ffmpeg`, `ffprobe`, `yt-dlp` on PATH. The only Python de
 - `report.py` — Markdown evidence report and helpers (`header`, `frame_label`, `ts`) reused by analyzers and export.
 
 The `.env` template exists twice: `.env.example` and `ENV_TEMPLATE` in `cli.py` (used by `vidwatch env --init`); keep them in sync.
+
+**Skill (`skills/vidwatch/`)**: a Claude Code skill, linked into `~/.claude/skills/vidwatch` (a junction), so edits here take effect directly. In the skill, Claude is the viewer: it runs `scripts/vidwatch.py analyze ... --engine local --keep -o <report> --quiet`, Reads the frames itself, and uses `vidwatch export` to save answers. Keep CLI flags that SKILL.md mentions (`--engine local`, `--keep`, `-o`, `--quiet`, `--chapter`, `--timestamps`, `--detail transcript`, `export`) working, or update SKILL.md with them. Local sources reuse a sibling `<stem>.info.json` and `<stem>.*.vtt` (an earlier vidwatch download), so reruns on "Local media" keep chapters, captions and the original URL.

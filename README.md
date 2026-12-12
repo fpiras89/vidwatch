@@ -7,14 +7,21 @@ Built on the scripts of the [`watch` skill from claude-video](https://github.com
 (MIT, vendored unmodified in `src/vidwatch/vendor/`). The skill relies on Claude Code itself to look at the
 frames; vidwatch adds that step as selectable AI engines so it works as a plain CLI.
 
+You can use it two ways:
+
+- **Standalone CLI:** `vidwatch analyze <video> -q "..."` in a terminal. By default the analysis
+  runs through Claude Code (`claude -p`); without Claude Code you get the evidence report.
+- **As a Claude Code skill:** ask Claude about a video in any session. The `vidwatch` skill runs
+  the CLI to extract the evidence, and Claude looks at the frames itself (see
+  [Claude Code skill](#claude-code-skill)).
+
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/) (`winget install astral-sh.uv`). uv fetches Python and the dependencies itself.
 - `ffmpeg`/`ffprobe` and `yt-dlp` on PATH: `winget install Gyan.FFmpeg yt-dlp.yt-dlp`
-- For an AI engine, one of:
-  - **claude-api**: an `ANTHROPIC_API_KEY` (or `ant auth login`)
-  - **claude-cli**: Claude Code installed and logged in (`claude`)
-  - **gemini**: a `GEMINI_API_KEY` (https://aistudio.google.com/apikey)
+- For AI answers: Claude Code installed and logged in (`claude`), which is the default engine.
+  Optional alternatives: an `ANTHROPIC_API_KEY` (`--engine claude-api`) or a `GEMINI_API_KEY`
+  (`--engine gemini`).
 
 ## Quick start (no install)
 
@@ -122,6 +129,7 @@ Commands:
 |---|---|
 | `vidwatch analyze SOURCE` | Download or open a video, extract evidence, analyze it |
 | `vidwatch ask WORKDIR -q ...` | Follow-up question on evidence kept with `--keep` |
+| `vidwatch export WORKDIR --answer FILE -o OUT` | Save an answer written elsewhere (e.g. by Claude) as a vidwatch document |
 | `vidwatch env [--init]` | Show which keys and `.env` files are used; create a template |
 | `vidwatch setup [--check \| --json \| --backend ...]` | Check dependencies, configure transcription (upstream setup) |
 
@@ -136,9 +144,9 @@ Run `vidwatch analyze --help` for every option.
 | `gemini` | Google's Gemini watches the full video (upstream engine) | `GEMINI_API_KEY` |
 | `local` | No AI: prints the frame list and transcript report | nothing |
 
-`auto` (the default) picks the first available in this order: claude-api if credentials exist,
-claude-cli if `claude` is on PATH, gemini if a key exists, otherwise local. Set `VIDWATCH_ENGINE`
-to change the default.
+`auto` (the default) uses **claude-cli** when Claude Code (`claude`) is on PATH, and otherwise
+falls back to **local** (the evidence report, no AI). The other engines are used only when you ask
+for them with `--engine`, or set `VIDWATCH_ENGINE` to change the default.
 
 ### Detail levels (`--detail`)
 
@@ -199,6 +207,11 @@ underlined, Markdown markup removed). `--format md|txt` overrides it.
 | `--report` | The evidence report: the frame list with timestamps and reasons (also printed to stderr) |
 
 With `--engine local`, the document is the evidence report. `-o` also works with `vidwatch ask`.
+Add `--quiet` to only save the file, without also printing it.
+
+Re-running on a video vidwatch downloaded earlier (the **Local media** path in the report) reuses
+the metadata and captions saved beside it, so chapters, the original URL and the captions all
+still work, with no new download.
 
 ### Transcription
 
@@ -209,6 +222,31 @@ Native captions are used first. For videos without captions, a fallback transcri
 - `none`: captions only
 
 Set it once with `vidwatch setup --backend ...`, or per run with `--whisper ...` / `--no-whisper`.
+
+## Claude Code skill
+
+`skills/vidwatch/` is a Claude Code skill. It is installed for your user as a link, so edits in
+the repo apply directly:
+
+```powershell
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.claude\skills\vidwatch" -Target "C:\path\to\vidwatch\skills\vidwatch"
+```
+
+The skill triggers when you share a video and ask about it ("what does this tutorial build?",
+"summarize https://youtu.be/... into notes.md"). It then:
+
+1. runs `vidwatch analyze <video> --engine local --keep -o <report> --quiet`, scoped by the
+   question (`--chapter`, `--start/--end`, `--detail`). For long videos it first runs a quick
+   transcript-only pass to see the chapters;
+2. reads the report and views every frame itself, then answers with timestamps and chapters;
+3. for follow-ups, reruns on the downloaded file with `--timestamps` or another `--chapter`;
+4. when you want a file, writes its answer and runs `vidwatch export` for the same `.md`/`.txt`
+   document the CLI produces.
+
+`skills/vidwatch/scripts/vidwatch.py` launches the CLI. It tries `$VIDWATCH_HOME` first, then the
+repo the skill lives in (both run with `uv run`), then a `vidwatch` on PATH. In the skill, Claude
+is the viewer, so frames and transcript stay inside your Claude session. No second `claude -p`
+is started, and nothing goes to Gemini or other services unless you ask for it.
 
 ## Configuration
 
@@ -250,6 +288,7 @@ src/vidwatch/evidence.py    frames + transcript pipeline (from upstream watch.py
 src/vidwatch/chapters.py    chapter / heatmap-aware frame selection
 src/vidwatch/export.py      Markdown / plain-text documents (-o)
 src/vidwatch/report.py      markdown evidence report
+skills/vidwatch/            Claude Code skill (SKILL.md + launcher script)
 src/vidwatch/analyzers/     claude_api.py, claude_cli.py, shared prompts
 src/vidwatch/vendor/        upstream scripts, unmodified (see UPSTREAM.md)
 ```

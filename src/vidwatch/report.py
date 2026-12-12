@@ -11,6 +11,8 @@ def render(ev: dict, *, keep_hint: bool = True) -> str:
     p("# watch: video report")
     p("")
     p(f"- **Source:** {ev['source']}")
+    if ev.get("origin_url"):
+        p(f"- **Original URL:** {ev['origin_url']}")
     if ev.get("video_path"):
         p(f"- **Local media:** `{ev['video_path']}`")
     if ev.get("visual_error"):

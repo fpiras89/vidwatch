@@ -19,16 +19,6 @@ def _log(message: str) -> None:
     print(f"[vidwatch] {message}", file=sys.stderr)
 
 
-def _claude_api_available() -> bool:
-    try:
-        import anthropic  # noqa: F401
-    except ImportError:
-        return False
-    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
-        return True
-    return (Path.home() / ".config" / "anthropic").is_dir()  # `ant auth login` profile
-
-
 def resolve_engine(choice: str | None) -> str:
     choice = choice or os.environ.get("VIDWATCH_ENGINE") or "auto"
     if choice not in ENGINES:
@@ -36,12 +26,9 @@ def resolve_engine(choice: str | None) -> str:
     if choice != "auto":
         return choice
     from .analyzers.claude_cli import find_claude
-    if _claude_api_available():
-        return "claude-api"
     if find_claude():
         return "claude-cli"
-    if load_gemini_key():
-        return "gemini"
+    _log("Claude Code (`claude`) not found on PATH; falling back to the local engine (evidence report, no AI).")
     return "local"
 
 
@@ -65,7 +52,7 @@ def _model_label(engine: str, model: str | None) -> str | None:
 def _finish(args, *, ev, engine, answer, source) -> None:
     """Print the answer and, with -o, save the full document."""
     from . import export
-    if answer:
+    if answer and not (getattr(args, "quiet", False) and args.output):
         print(answer)
     if not args.output:
         return
@@ -109,8 +96,9 @@ def _add_watch_options(p: argparse.ArgumentParser) -> None:
 def _add_ai_options(p: argparse.ArgumentParser, engines: list[str]) -> None:
     p.add_argument("-q", "--question", default=None, help="What to ask about the video (default: full summary)")
     p.add_argument("--engine", choices=engines, default=None,
-                   help="claude-api: Anthropic SDK; claude-cli: `claude -p`; gemini: Google watches the video; "
-                        "local: no AI, print the evidence report. Default: $VIDWATCH_ENGINE or auto")
+                   help="auto (default): claude-cli if `claude` is on PATH, else local. "
+                        "claude-cli: headless `claude -p`; claude-api: Anthropic SDK; gemini: Google watches the "
+                        "video; local: no AI, print the evidence report. Default: $VIDWATCH_ENGINE or auto")
     p.add_argument("--model", default=None, help="Model override (claude-api default: claude-opus-5-5)")
     p.add_argument("--effort", choices=EFFORTS, default=None, help="claude-api effort (default high)")
     x = p.add_argument_group("export")
@@ -118,6 +106,7 @@ def _add_ai_options(p: argparse.ArgumentParser, engines: list[str]) -> None:
                    help="Also save the result as a document (.md = Markdown, .txt = plain text)")
     x.add_argument("--format", choices=["md", "txt"], default=None, help="Override the format chosen from -o's extension")
     x.add_argument("--include-transcript", action="store_true", help="Add the full transcript to the saved document")
+    x.add_argument("--quiet", action="store_true", help="With -o, only save the file; don't print it to stdout")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -151,8 +140,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     q = sub.add_parser("ask", help="Ask a follow-up about evidence kept by `analyze --keep`")
     q.add_argument("work_dir", help="Work dir printed by a previous run")
-    _add_ai_options(q, ["claude-api", "claude-cli"])
+    _add_ai_options(q, ["auto", "claude-cli", "claude-api", "local"])
+    x = sub.add_parser("export", help="Save an answer written elsewhere (e.g. by Claude) as a vidwatch document")
+    x.add_argument("work_dir", help="Work dir of a kept run (holds evidence.json)")
+    x.add_argument("--answer", required=True, metavar="FILE", help="Markdown file with the answer, or - for stdin")
+    x.add_argument("-q", "--question", default=None, help="The question that was answered")
+    x.add_argument("-o", "--output", required=True, metavar="FILE", help=".md = Markdown, .txt = plain text")
+    x.add_argument("--format", choices=["md", "txt"], default=None, help="Override the format chosen from -o")
+    x.add_argument("--include-transcript", action="store_true", help="Add the full transcript")
+    x.add_argument("--report", action="store_true", help="Add the evidence report (frame list)")
+    x.add_argument("--engine-label", default="claude (vidwatch skill)", help="Engine shown in the document")
     return ap
+
+
+def cmd_export(args) -> int:
+    from . import evidence, export
+    ev = evidence.load(args.work_dir)
+    answer = sys.stdin.read() if args.answer == "-" else Path(args.answer).read_text(encoding="utf-8")
+    if not answer.strip():
+        raise SystemExit("The answer is empty.")
+    doc = export.markdown(ev=ev, title=export.default_title(ev, ev["source"]), engine=args.engine_label,
+                          model=None, question=args.question, answer=answer,
+                          include_transcript=args.include_transcript, include_report=args.report)
+    export.write(args.output, export.resolve_format(args.output, args.format), doc)
+    return 0
 
 
 ENV_TEMPLATE = """# vidwatch API keys and settings. Plain KEY=value; no quotes needed, no shell expansion.
@@ -167,7 +178,7 @@ GROQ_API_KEY=
 OPENAI_API_KEY=
 
 # Optional settings
-# VIDWATCH_ENGINE=auto            # auto | claude-api | claude-cli | gemini | local
+# VIDWATCH_ENGINE=auto            # auto (claude-cli, else local) | claude-cli | claude-api | gemini | local
 # WATCH_CLAUDE_MODEL=claude-opus-5-5
 # WATCH_CLAUDE_EFFORT=high        # low | medium | high | xhigh | max
 # WATCH_DETAIL=balanced           # transcript | efficient | balanced | token-burner
@@ -242,7 +253,8 @@ def cmd_analyze(args) -> int:
     keep = args.keep or args.out_dir or engine == "local"
     try:
         if engine == "local":
-            print(report.render(ev))
+            if not (args.quiet and args.output):
+                print(report.render(ev))
             _finish(args, ev=ev, engine="local", answer=None, source=args.source)
             return 0 if evidence.is_usable(ev) else 1
         if args.report:
@@ -263,10 +275,16 @@ def cmd_analyze(args) -> int:
 def cmd_ask(args) -> int:
     from . import evidence
     ev = evidence.load(args.work_dir)
-    engine = args.engine or os.environ.get("VIDWATCH_ENGINE") or "auto"
-    if engine not in ("claude-api", "claude-cli"):
-        engine = "claude-api" if _claude_api_available() else "claude-cli"
+    engine = resolve_engine(args.engine)
+    if engine == "gemini":
+        raise SystemExit("`vidwatch ask` works on saved frames; use --engine claude-cli, claude-api or local.")
     _log(f"engine: {engine}")
+    if engine == "local":
+        from . import report
+        if not (args.quiet and args.output):
+            print(report.render(ev))
+        _finish(args, ev=ev, engine="local", answer=None, source=ev["source"])
+        return 0
     answer = _analyzer(engine)(ev, args.question, model=args.model, effort=args.effort)
     _finish(args, ev=ev, engine=engine, answer=answer, source=ev["source"])
     return 0
@@ -280,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         used = envfile.load(args.env_file)
         if args.command == "env":
             return cmd_env(args, used)
-        return {"setup": cmd_setup, "analyze": cmd_analyze, "ask": cmd_ask}[args.command](args)
+        return {"setup": cmd_setup, "analyze": cmd_analyze, "ask": cmd_ask, "export": cmd_export}[args.command](args)
     except (ConfigError, OSError) as exc:
         print(f"[vidwatch] {exc}", file=sys.stderr)
         return 2

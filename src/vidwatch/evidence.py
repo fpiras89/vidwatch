@@ -25,6 +25,10 @@ from whisper import load_api_key, transcribe_video  # noqa: E402
 EVIDENCE_FILE = "evidence.json"
 
 
+def glob_escape(text: str) -> str:
+    return "".join(f"[{c}]" if c in "*?[" else c for c in text)
+
+
 def _log(message: str) -> None:
     print(f"[vidwatch] {message}", file=sys.stderr)
 
@@ -78,6 +82,17 @@ def collect(args, config: dict | None = None) -> dict:
                                      f"{track.get('kind', 'unknown')}, {track.get('provenance', 'unknown')})")
             except (OSError, ValueError) as exc:
                 errors.append(f"Caption parsing failed: {exc}")
+    else:  # A file vidwatch downloaded earlier: reuse the caption track saved beside it.
+        local = Path(args.source).expanduser()
+        saved = sorted(local.parent.glob(f"{glob_escape(local.stem)}.*.vtt")) if local.is_file() else []
+        if saved:
+            try:
+                all_segments = parse_vtt(str(saved[0]))
+                track_available = bool(all_segments)
+                language = saved[0].name[len(local.stem) + 1:-len(".vtt")]
+                transcript_source = f"captions ({language}, saved with the earlier download)"
+            except (OSError, ValueError) as exc:
+                errors.append(f"Caption parsing failed: {exc}")
 
     audio_only = detail == "transcript" and not cue_timestamps
     # Captions are assessed before range filtering: a quiet interval is not a missing track.
@@ -108,7 +123,20 @@ def collect(args, config: dict | None = None) -> dict:
             visual_error = f"Visuals/audio metadata unavailable: {exc}"
             errors.append(visual_error)
     full_duration = meta["duration_seconds"]
-    vmeta = chapter_mod.load_metadata(dl.get("info_path"), video_path)
+    info_path = dl.get("info_path")
+    origin_url = None
+    if not info_path and video_path:  # A file vidwatch downloaded earlier keeps yt-dlp's metadata beside it.
+        sibling = Path(video_path).with_name(Path(video_path).stem + ".info.json")
+        if sibling.is_file():
+            info_path = str(sibling)
+            try:
+                raw = json.loads(sibling.read_text(encoding="utf-8"))
+                dl["info"] = {**(dl.get("info") or {}), "title": raw.get("title"),
+                              "uploader": raw.get("uploader") or raw.get("channel")}
+                origin_url = raw.get("webpage_url")
+            except (OSError, ValueError):
+                pass
+    vmeta = chapter_mod.load_metadata(info_path, video_path)
     selected_chapter = None
     if getattr(args, "chapter", None):
         if args.start or args.end:
@@ -204,6 +232,7 @@ def collect(args, config: dict | None = None) -> dict:
     info = dl.get("info") or {}
     evidence = {
         "source": args.source,
+        "origin_url": origin_url,
         "title": info.get("title"),
         "uploader": info.get("uploader"),
         "video_path": str(video_path) if video_path else None,
