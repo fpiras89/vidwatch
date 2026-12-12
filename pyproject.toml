@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vidwatch"
+version = "0.1.0"
+description = "Download a video, extract frames + transcript, and analyze it with Claude or Gemini from the terminal."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["anthropic>=2.20"]
+
+[project.scripts]
+vidwatch = "vidwatch.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vidwatch"]
